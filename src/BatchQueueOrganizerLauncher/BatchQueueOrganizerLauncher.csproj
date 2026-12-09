@@ -5,10 +5,10 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>BatchQueueOrganizer</AssemblyName>
     <RootNamespace>BatchQueueOrganizerForME3Tweaks</RootNamespace>
-    <Version>1.1.0</Version>
-    <AssemblyVersion>1.1.0.0</AssemblyVersion>
-    <FileVersion>1.1.0.0</FileVersion>
-    <InformationalVersion>1.1.0</InformationalVersion>
+    <Version>1.2.0</Version>
+    <AssemblyVersion>1.2.0.0</AssemblyVersion>
+    <FileVersion>1.2.0.0</FileVersion>
+    <InformationalVersion>1.2.0</InformationalVersion>
     <Product>Batch Queue Organizer for ME3Tweaks</Product>
     <AssemblyTitle>Batch Queue Organizer for ME3Tweaks</AssemblyTitle>
     <Description>Portable organizer for ME3Tweaks Batch Installer queues</Description>

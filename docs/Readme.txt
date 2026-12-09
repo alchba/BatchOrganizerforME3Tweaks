@@ -1,4 +1,4 @@
-Batch Queue Organizer for ME3Tweaks v1.1.0
+Batch Queue Organizer for ME3Tweaks v1.2.0
 =======================================
 
 QUICK INSTALLATION
@@ -7,11 +7,13 @@ QUICK INSTALLATION
    create and update files.
 2. Do not run the Organizer directly from a ZIP or another archive.
 3. Run BatchQueueOrganizer.exe.
-4. On first launch, select ME3TweaksModManager.exe when prompted.
+4. On first launch, select ME3TweaksModManager.exe and choose the same
+   Local or Shared mods location configured in ME3Tweaks.
 
 ME3Tweaks Mod Manager is portable and does not need to be installed. The
-Organizer uses the selected executable to locate its "mods" and "data"
-folders automatically. The EXE is self-contained; no separate PowerShell
+Organizer uses the local mods folder beside the executable or the shared
+mods folder you select. Use Settings to change the location later, then
+restart the Organizer. The EXE is self-contained; no separate PowerShell
 script or .NET Desktop Runtime installation is required.
 
 IMPORTANT DATA
@@ -25,6 +27,7 @@ In addition to the generated Organizer*.json files, it can contain:
                               during automatic migration
 - OrganizerDeletedMods       Mods removed through the Organizer and retained
                               for recovery
+- OrganizerModNotes.json     Personal notes, retained after mod removal
 
 "Active in ME3Tweaks" publishes exactly one Organizer target: either the three
 Creation Lists or the working queues from one global set. Select "Creation
@@ -41,7 +44,8 @@ and the updated queue is published again.
 BASIC USE
 
 - Use List View to assign, order, rename, create, or delete queues and to edit
-  Creation Lists, ASI plugins, local rules, and restore-before-install flags.
+  Creation Lists, ASI plugins, local rules, per-mod notes, and
+  restore-before-install flags.
 - Use Dependency Graph View to inspect queues and known dependency,
   compatibility, conflict, and integrated-mod relationships visually. Graph
   View is read-only; drag with the left mouse button to pan.

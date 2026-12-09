@@ -7,7 +7,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$script:AppVersion = '1.1.0'
+$script:AppVersion = '1.2.0'
 
 $script:DefaultStageNames = [ordered]@{
     '0' = 'Creation Mods List'
@@ -29,12 +29,15 @@ $script:QueueRegistryPath = Join-Path $script:StorageRoot 'OrganizerQueues.json'
 $script:SetRegistryPath = Join-Path $script:StorageRoot 'OrganizerSets.json'
 $script:RemovedMissingModsPath = Join-Path $script:StorageRoot 'OrganizerRemovedMissingMods.json'
 $script:CustomRulesPath = Join-Path $script:StorageRoot 'OrganizerCustomRules.json'
+$script:ModNotesPath = Join-Path $script:StorageRoot 'OrganizerModNotes.json'
 $script:OrganizerQueueStoreRoot = Join-Path $script:StorageRoot 'OrganizerQueueSets'
 $script:BackupRoot = Join-Path $script:StorageRoot 'OrganizerBackups'
 $script:MigrationArchiveRoot = Join-Path $script:StorageRoot 'OrganizerMigrationArchive'
 $script:DeletedModsRoot = Join-Path $script:StorageRoot 'OrganizerDeletedMods'
 $script:CustomRules = @()
 $script:CustomRulesLoadError = ''
+$script:ModNotes = @{}
+$script:ModNotesLoadError = ''
 $script:QueueRegistry = if (Test-Path -LiteralPath $script:QueueRegistryPath) {
     try { @(Get-Content -LiteralPath $script:QueueRegistryPath -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { @() }
 } else { @() }
@@ -93,10 +96,12 @@ $script:UpdatingActiveSetBox = $false
 $script:UpdatingRestoreToggle = $false
 $script:UpdatingAsiChecks = $false
 $script:UpdatingAsiMode = $false
+$script:UpdatingModNotesUi = $false
 $script:WindowSettings = if (Test-Path -LiteralPath $script:SettingsPath) {
     try { Get-Content -LiteralPath $script:SettingsPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $null }
 } else { $null }
 $script:ModManagerRoot = $null
+$script:ModsLocationMode = $null
 $script:QueueRoot = $null
 $script:InactiveQueueRoot = $null
 $script:LegacyInactiveQueueRoot = $null
@@ -231,7 +236,79 @@ function Save-CustomRules {
     [System.IO.File]::WriteAllText($script:CustomRulesPath, (($document | ConvertTo-Json -Depth 12) + [Environment]::NewLine), [System.Text.UTF8Encoding]::new($false))
 }
 
+function Get-ModNoteKey {
+    param($Record)
+    if ($null -eq $Record -or [string]::IsNullOrWhiteSpace([string]$Record.Game) -or [string]::IsNullOrWhiteSpace([string]$Record.Key)) { return '' }
+    return "$(([string]$Record.Game).ToUpperInvariant())|$(([string]$Record.Key).Trim().ToLowerInvariant())"
+}
+
+function Load-ModNotes {
+    $script:ModNotesLoadError = ''
+    $script:ModNotes = @{}
+    if (-not (Test-Path -LiteralPath $script:ModNotesPath -PathType Leaf)) { return }
+    try {
+        $document = Get-Content -LiteralPath $script:ModNotesPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $entries = if ($null -ne $document.notes) { @($document.notes) } else { @($document) }
+        foreach ($entry in $entries) {
+            $game = ([string]$entry.game).ToUpperInvariant()
+            $path = ([string]$entry.path).Trim().ToLowerInvariant()
+            $text = [string]$entry.text
+            if ($game -notin @('LE1', 'LE2', 'LE3') -or [string]::IsNullOrWhiteSpace($path) -or [string]::IsNullOrWhiteSpace($text)) { continue }
+            $key = "$game|$path"
+            $script:ModNotes[$key] = [pscustomobject][ordered]@{
+                game = $game
+                path = $path
+                name = ([string]$entry.name).Trim()
+                text = $text
+                updatedUtc = if ([string]::IsNullOrWhiteSpace([string]$entry.updatedUtc)) { [DateTime]::UtcNow.ToString('o') } else { [string]$entry.updatedUtc }
+            }
+        }
+    } catch {
+        $script:ModNotesLoadError = $_.Exception.Message
+        $script:ModNotes = @{}
+    }
+}
+
+function Save-ModNotes {
+    if (-not [string]::IsNullOrWhiteSpace($script:ModNotesLoadError)) {
+        throw "The existing mod notes file could not be read and will not be overwritten: $($script:ModNotesLoadError)"
+    }
+    [void](New-Item -ItemType Directory -Path $script:StorageRoot -Force)
+    $document = [pscustomobject][ordered]@{
+        schemaVersion = 1
+        notes = @($script:ModNotes.Values | Sort-Object game, path)
+    }
+    [System.IO.File]::WriteAllText($script:ModNotesPath, (($document | ConvertTo-Json -Depth 8) + [Environment]::NewLine), [System.Text.UTF8Encoding]::new($false))
+}
+
+function Get-ModNoteText {
+    param($Record)
+    $key = Get-ModNoteKey $Record
+    if (-not $key -or -not $script:ModNotes.ContainsKey($key)) { return '' }
+    return [string]$script:ModNotes[$key].text
+}
+
+function Set-ModNoteText {
+    param($Record, [string]$Text)
+    $key = Get-ModNoteKey $Record
+    if (-not $key) { return }
+    $cleanText = $Text.Trim()
+    if ([string]::IsNullOrWhiteSpace($cleanText)) {
+        [void]$script:ModNotes.Remove($key)
+    } else {
+        $script:ModNotes[$key] = [pscustomobject][ordered]@{
+            game = ([string]$Record.Game).ToUpperInvariant()
+            path = ([string]$Record.Key).Trim().ToLowerInvariant()
+            name = [string]$Record.Name
+            text = $cleanText
+            updatedUtc = [DateTime]::UtcNow.ToString('o')
+        }
+    }
+    $Record | Add-Member -NotePropertyName Note -NotePropertyValue $cleanText -Force
+}
+
 Load-CustomRules
+Load-ModNotes
 
 function Set-QueueRegistryEntry {
     param([string]$Game, [string]$SetId = 'default', [string]$SetName = 'Default', [int]$Order, [string]$Name, [string]$QueueName, [string]$FileName)
@@ -254,17 +331,18 @@ function Remove-QueueRegistryEntry {
 function Test-ModManagerRoot {
     param([string]$Path)
     if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
-    return (Test-Path -LiteralPath (Join-Path $Path 'ME3TweaksModManager.exe')) -and
-        (Test-Path -LiteralPath (Join-Path $Path 'data') -PathType Container) -and
-        (Test-Path -LiteralPath (Join-Path $Path 'mods') -PathType Container)
+    return (Test-Path -LiteralPath (Join-Path $Path 'ME3TweaksModManager.exe') -PathType Leaf)
 }
 
 function Set-ModManagerRoot {
-    param([string]$Path)
+    param([string]$Path, [string]$ModsPath, [string]$LocationMode = 'Local')
     $resolved = (Resolve-Path -LiteralPath $Path).Path
     if (-not (Test-ModManagerRoot $resolved)) { throw "The selected folder is not a valid ME3Tweaks Mod Manager folder: $resolved" }
+    if ([string]::IsNullOrWhiteSpace($ModsPath)) { $ModsPath = Join-Path $resolved 'mods' }
+    if (-not (Test-Path -LiteralPath $ModsPath -PathType Container)) { throw "The selected mods folder does not exist: $ModsPath" }
     $script:ModManagerRoot = $resolved
-    $script:ModsRoot = Join-Path $resolved 'mods'
+    $script:ModsLocationMode = $LocationMode
+    $script:ModsRoot = (Resolve-Path -LiteralPath $ModsPath).Path
     $script:QueueRoot = Join-Path $script:ModsRoot 'BatchModQueues'
     $script:InactiveQueueRoot = $script:OrganizerQueueStoreRoot
     $script:LegacyInactiveQueueRoot = Join-Path $script:QueueRoot 'OrganizerQueueSets'
@@ -276,8 +354,10 @@ if (-not [string]::IsNullOrWhiteSpace($ModsRoot)) {
     if ((Split-Path $candidate -Leaf) -ieq 'ME3TweaksModManager.exe') { $candidate = Split-Path $candidate -Parent }
     elseif ((Split-Path $candidate -Leaf) -ieq 'mods') { $candidate = Split-Path $candidate -Parent }
     Set-ModManagerRoot $candidate
-} elseif ($script:WindowSettings -and (Test-ModManagerRoot ([string]$script:WindowSettings.ModManagerRoot))) {
-    Set-ModManagerRoot ([string]$script:WindowSettings.ModManagerRoot)
+} elseif ($script:WindowSettings -and $script:WindowSettings.ModsLocationMode -in @('Local', 'Shared') -and (Test-ModManagerRoot ([string]$script:WindowSettings.ModManagerRoot)) -and (Test-Path -LiteralPath ([string]$script:WindowSettings.ModsRoot) -PathType Container)) {
+    Set-ModManagerRoot -Path ([string]$script:WindowSettings.ModManagerRoot) -ModsPath ([string]$script:WindowSettings.ModsRoot) -LocationMode ([string]$script:WindowSettings.ModsLocationMode)
+} elseif ($script:WindowSettings -and -not $script:WindowSettings.ModsLocationMode -and (Test-ModManagerRoot ([string]$script:WindowSettings.ModManagerRoot)) -and (Test-Path -LiteralPath (Join-Path ([string]$script:WindowSettings.ModManagerRoot) 'mods') -PathType Container)) {
+    Set-ModManagerRoot -Path ([string]$script:WindowSettings.ModManagerRoot) -LocationMode 'Local'
 }
 
 function Get-AsiManifestPath {
@@ -952,6 +1032,7 @@ function Get-GameState {
     $removedMissingChanged = $false
     foreach ($record in @($records.Values)) {
         $record | Add-Member -NotePropertyName Game -NotePropertyValue $Game -Force
+        $record | Add-Member -NotePropertyName Note -NotePropertyValue (Get-ModNoteText $record) -Force
         $record.Facts = Get-ModFacts -RelativePath $record.Path
         if ($record.Memberships.Count -eq 1) { $record.Target = $record.Memberships[0] }
         $removedKey = "$Game|$($record.Key)"
@@ -1778,6 +1859,9 @@ function Invoke-SelfTest {
     $savedCustomRulesPath = $script:CustomRulesPath
     $savedCustomRulesForRoundTrip = @($script:CustomRules)
     $savedCustomRulesLoadError = $script:CustomRulesLoadError
+    $savedModNotesPath = $script:ModNotesPath
+    $savedModNotesForRoundTrip = @{} + $script:ModNotes
+    $savedModNotesLoadError = $script:ModNotesLoadError
     $testRulesDirectory = Join-Path ([System.IO.Path]::GetTempPath()) ("ME3TweaksOrganizerRules-{0}" -f [guid]::NewGuid().ToString('N'))
     try {
         [void](New-Item -ItemType Directory -Path $testRulesDirectory)
@@ -1797,10 +1881,25 @@ function Invoke-SelfTest {
             $script:CustomRules[0].versionCondition.operator -ne 'GreaterOrEqual' -or $script:CustomRules[0].versionCondition.value -ne '2.0') {
             throw 'Local rule JSON round-trip regression test failed.'
         }
+        $script:ModNotesPath = Join-Path $testRulesDirectory 'OrganizerModNotes.json'
+        $script:ModNotesLoadError = ''
+        $script:ModNotes = @{}
+        $noteTestRecord = [pscustomobject]@{ Game = 'LE1'; Key = 'le1\note test\moddesc.ini'; Name = 'Note Test' }
+        Set-ModNoteText -Record $noteTestRecord -Text "Keep this note`r`nwhen the mod is removed."
+        Save-ModNotes
+        $script:ModNotes = @{}
+        Load-ModNotes
+        if ((Get-ModNoteText $noteTestRecord) -ne "Keep this note`r`nwhen the mod is removed.") { throw 'Mod note JSON round-trip regression test failed.' }
+        Set-ModNoteText -Record $noteTestRecord -Text ''
+        Save-ModNotes
+        if ($script:ModNotes.Count -ne 0) { throw 'Empty mod note cleanup regression test failed.' }
     } finally {
         $script:CustomRulesPath = $savedCustomRulesPath
         $script:CustomRules = @($savedCustomRulesForRoundTrip)
         $script:CustomRulesLoadError = $savedCustomRulesLoadError
+        $script:ModNotesPath = $savedModNotesPath
+        $script:ModNotes = @{} + $savedModNotesForRoundTrip
+        $script:ModNotesLoadError = $savedModNotesLoadError
         if (Test-Path -LiteralPath $testRulesDirectory) { Remove-Item -LiteralPath $testRulesDirectory -Recurse -Force }
     }
     if ((Compare-ModVersions -Left '1.10' -Right '1.9') -le 0 -or (Compare-ModVersions -Left '2.0-beta' -Right '2.0') -ge 0) {
@@ -2070,7 +2169,40 @@ public sealed class BufferedGraphPanel : Panel
 [OrganizerTaskbarIdentity]::Apply()
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
+function Select-ModsLocation {
+    param([string]$ManagerRoot)
+    $dialog = [System.Windows.Forms.Form]@{ Text = 'Mods location'; ClientSize = [System.Drawing.Size]::new(520, 200); StartPosition = 'CenterScreen'; FormBorderStyle = 'FixedDialog'; MinimizeBox = $false; MaximizeBox = $false }
+    $description = [System.Windows.Forms.Label]@{ Left = 18; Top = 18; Width = 480; Height = 90; Text = "Choose the same mods location as in ME3Tweaks.`r`n`r`nLocal: the mods folder beside ME3TweaksModManager.exe.`r`nShared: a separate folder selected in ME3Tweaks." }
+    $localButton = [System.Windows.Forms.Button]@{ Left = 150; Top = 145; Width = 105; Height = 30; Text = 'Local'; DialogResult = 'Yes' }
+    $sharedButton = [System.Windows.Forms.Button]@{ Left = 265; Top = 145; Width = 105; Height = 30; Text = 'Shared'; DialogResult = 'No' }
+    $cancelButton = [System.Windows.Forms.Button]@{ Left = 380; Top = 145; Width = 105; Height = 30; Text = 'Cancel'; DialogResult = 'Cancel' }
+    $dialog.Controls.AddRange(@($description, $localButton, $sharedButton, $cancelButton))
+    $dialog.CancelButton = $cancelButton
+    try { $choice = $dialog.ShowDialog() } finally { $dialog.Dispose() }
+    if ($choice -eq 'Cancel' -or $choice -eq 'None') { return $null }
+    $mode = if ($choice -eq 'Yes') { 'Local' } else { 'Shared' }
+    $modsPath = Join-Path $ManagerRoot 'mods'
+    if ($mode -eq 'Shared') {
+        $folderPicker = [System.Windows.Forms.FolderBrowserDialog]::new()
+        $folderPicker.Description = 'Select the shared ME3Tweaks mods folder (containing LE1, LE2, LE3 or BatchModQueues).'
+        $folderPicker.ShowNewFolderButton = $false
+        try { $result = $folderPicker.ShowDialog(); $modsPath = $folderPicker.SelectedPath } finally { $folderPicker.Dispose() }
+        if ($result -ne 'OK') { return $null }
+        $markers = @('LE1', 'LE2', 'LE3', 'BatchModQueues', 'DeployedMods')
+        if (-not @($markers | Where-Object { Test-Path -LiteralPath (Join-Path $modsPath $_) -PathType Container }).Count) {
+            [System.Windows.Forms.MessageBox]::Show('This folder does not contain recognizable ME3Tweaks mods subfolders. Select the shared mods folder created by ME3Tweaks.', 'Invalid shared mods folder', 'OK', 'Warning') | Out-Null
+            return $null
+        }
+    }
+    if (-not (Test-Path -LiteralPath $modsPath -PathType Container)) {
+        [System.Windows.Forms.MessageBox]::Show("The mods folder was not found:`r`n$modsPath", 'Mods folder not found', 'OK', 'Warning') | Out-Null
+        return $null
+    }
+    return [pscustomobject]@{ Mode = $mode; Path = (Resolve-Path -LiteralPath $modsPath).Path }
+}
+
 if (-not $script:QueueRoot) {
+    $candidateRoot = if ($script:WindowSettings -and (Test-ModManagerRoot ([string]$script:WindowSettings.ModManagerRoot))) { [string]$script:WindowSettings.ModManagerRoot } else { '' }
     $picker = [System.Windows.Forms.OpenFileDialog]@{
         Title = 'Select ME3TweaksModManager.exe'
         Filter = 'ME3Tweaks Mod Manager|ME3TweaksModManager.exe'
@@ -2078,22 +2210,24 @@ if (-not $script:QueueRoot) {
         CheckFileExists = $true
         Multiselect = $false
     }
-    while (-not $script:QueueRoot) {
+    while (-not $candidateRoot) {
         if ($picker.ShowDialog() -ne 'OK') {
-            [System.Windows.Forms.MessageBox]::Show('The organizer needs the location of ME3TweaksModManager.exe to find the data and mods folders.', 'Batch Queue Organizer for ME3Tweaks', 'OK', 'Information')
             exit 0
         }
-        $candidateRoot = Split-Path $picker.FileName -Parent
-        if (Test-ModManagerRoot $candidateRoot) {
-            Set-ModManagerRoot $candidateRoot
-        } else {
-            [System.Windows.Forms.MessageBox]::Show('The selected executable is not inside a valid ME3Tweaks Mod Manager folder. The same folder must contain the data and mods subfolders.', 'Invalid ME3Tweaks folder', 'OK', 'Error')
-        }
+        $candidate = Split-Path $picker.FileName -Parent
+        if (Test-ModManagerRoot $candidate) { $candidateRoot = $candidate }
+    }
+    $picker.Dispose()
+    while (-not $script:QueueRoot) {
+        $location = Select-ModsLocation -ManagerRoot $candidateRoot
+        if ($null -eq $location) { exit 0 }
+        Set-ModManagerRoot -Path $candidateRoot -ModsPath $location.Path -LocationMode $location.Mode
     }
     if (-not $script:WindowSettings) { $script:WindowSettings = [pscustomobject]@{} }
     $script:WindowSettings | Add-Member -NotePropertyName ModManagerRoot -NotePropertyValue $script:ModManagerRoot -Force
+    $script:WindowSettings | Add-Member -NotePropertyName ModsRoot -NotePropertyValue $script:ModsRoot -Force
+    $script:WindowSettings | Add-Member -NotePropertyName ModsLocationMode -NotePropertyValue $script:ModsLocationMode -Force
     [System.IO.File]::WriteAllText($script:SettingsPath, (($script:WindowSettings | ConvertTo-Json -Depth 10) + [Environment]::NewLine), [System.Text.UTF8Encoding]::new($false))
-    $picker.Dispose()
 }
 Initialize-OrganizerQueueStorage
 
@@ -2173,6 +2307,10 @@ $split = [System.Windows.Forms.SplitContainer]@{
     SplitterWidth = 4
 }
 $list = [System.Windows.Forms.ListView]@{ Dock = 'Fill'; View = 'Details'; FullRowSelect = $true; GridLines = $true; MultiSelect = $true; HideSelection = $false; AllowDrop = $true }
+$listToolTip = [System.Windows.Forms.ToolTip]::new()
+$listToolTip.InitialDelay = 350
+$listToolTip.AutoPopDelay = 12000
+$script:ListToolTipKey = ''
 [void]$list.Columns.Add('Mod', 310)
 [void]$list.Columns.Add('Game', 55)
 [void]$list.Columns.Add('Creation', 75)
@@ -2181,6 +2319,7 @@ $list = [System.Windows.Forms.ListView]@{ Dock = 'Fill'; View = 'Details'; FullR
 [void]$list.Columns.Add('Mount ID', 85)
 [void]$list.Columns.Add('Required dependencies', 250)
 [void]$list.Columns.Add('Compatibility patches', 210)
+[void]$list.Columns.Add('Local rules', 90)
 [void]$list.Columns.Add('Status', 430)
 $split.Panel1.Controls.Add($list)
 
@@ -2211,8 +2350,8 @@ $graphHost.Controls.Add($graphScroll)
 $graphHost.Controls.Add($graphToolbar)
 $split.Panel1.Controls.Add($graphHost)
 
-$details = [System.Windows.Forms.Panel]@{ Dock = 'Fill'; Padding = [System.Windows.Forms.Padding]::new(12) }
-$selectedLabel = [System.Windows.Forms.Label]@{ Text = 'No mod selected'; Left = 12; Top = 15; Width = 390; Height = 45; Font = [System.Drawing.Font]::new('Segoe UI', 10, [System.Drawing.FontStyle]::Bold) }
+$details = [System.Windows.Forms.Panel]@{ Dock = 'Fill'; Padding = [System.Windows.Forms.Padding]::new(12); AutoScroll = $true }
+$selectedLabel = [System.Windows.Forms.Label]@{ Text = 'No mod selected'; Left = 12; Top = 15; Width = 275; Height = 45; Font = [System.Drawing.Font]::new('Segoe UI', 10, [System.Drawing.FontStyle]::Bold) }
 $pathLabel = [System.Windows.Forms.Label]@{ Left = 12; Top = 65; Width = 390; Height = 55; AutoEllipsis = $true }
 $creationToggle = [System.Windows.Forms.CheckBox]@{ Text = 'Creation List'; Left = 12; Top = 125; Width = 390; ThreeState = $false }
 $targetLabel = [System.Windows.Forms.Label]@{ Text = 'Target queue:'; Left = 12; Top = 155; AutoSize = $true }
@@ -2234,11 +2373,15 @@ $asiClearAllButton = [System.Windows.Forms.Button]@{ Text = 'Clear ASI plugins';
 $asiModeHint = [System.Windows.Forms.Label]@{ Text = 'Select a specific queue above, then toggle its ASI plugins in the list.'; Left = 12; Top = 170; Width = 390; Height = 55; Visible = $false }
 $dependencyLabel = [System.Windows.Forms.Label]@{ Text = 'Details'; Left = 12; Top = 440; AutoSize = $true }
 $manageRulesButton = [System.Windows.Forms.Button]@{ Text = 'Manage local rules...'; Left = 252; Top = 435; Width = 150; Height = 26; Enabled = $false }
-$dependencyBox = [System.Windows.Forms.TextBox]@{ Left = 12; Top = 465; Width = 390; Height = 145; Multiline = $true; ReadOnly = $true; ScrollBars = 'Vertical' }
-$nexusLabel = [System.Windows.Forms.Label]@{ Text = 'Nexus:'; Left = 12; Top = 623; AutoSize = $true }
-$nexusLink = [System.Windows.Forms.LinkLabel]@{ Text = ''; Left = 62; Top = 620; Width = 340; Height = 22; AutoEllipsis = $true; LinkBehavior = 'HoverUnderline' }
-$hint = [System.Windows.Forms.Label]@{ Text = 'Use Ctrl or Shift to select multiple mods.'; Left = 12; Top = 650; Width = 390; Height = 40 }
-$details.Controls.AddRange(@($selectedLabel, $pathLabel, $creationToggle, $targetLabel, $targetBox, $assignButton, $moveUpButton, $moveDownButton, $mountOrderButton, $dependencySortButton, $newQueueButton, $renameQueueButton, $deleteQueueButton, $backupButton, $deleteModsButton, $restoreBeforeInstallToggle, $asiSelectAllButton, $asiClearAllButton, $asiModeHint, $dependencyLabel, $manageRulesButton, $dependencyBox, $nexusLabel, $nexusLink, $hint))
+$dependencyBox = [System.Windows.Forms.TextBox]@{ Left = 12; Top = 465; Width = 390; Height = 125; Multiline = $true; ReadOnly = $true; ScrollBars = 'Vertical' }
+$notesLabel = [System.Windows.Forms.Label]@{ Text = 'Notes'; Left = 12; Top = 603; AutoSize = $true }
+$notesBox = [System.Windows.Forms.TextBox]@{ Left = 12; Top = 627; Width = 390; Height = 90; Multiline = $true; ScrollBars = 'Vertical'; ReadOnly = $true }
+$saveNoteButton = [System.Windows.Forms.Button]@{ Text = 'Save note'; Left = 282; Top = 722; Width = 120; Height = 28; Enabled = $false }
+$nexusLabel = [System.Windows.Forms.Label]@{ Text = 'Nexus:'; Left = 12; Top = 765; AutoSize = $true }
+$nexusLink = [System.Windows.Forms.LinkLabel]@{ Text = ''; Left = 62; Top = 762; Width = 340; Height = 22; AutoEllipsis = $true; LinkBehavior = 'HoverUnderline' }
+$hint = [System.Windows.Forms.Label]@{ Text = 'Use Ctrl or Shift to select multiple mods.'; Left = 12; Top = 792; Width = 390; Height = 40 }
+$settingsButton = [System.Windows.Forms.Button]@{ Text = 'Settings...'; Left = 292; Top = 10; Width = 110; Height = 30 }
+$details.Controls.AddRange(@($selectedLabel, $pathLabel, $creationToggle, $targetLabel, $targetBox, $assignButton, $moveUpButton, $moveDownButton, $mountOrderButton, $dependencySortButton, $newQueueButton, $renameQueueButton, $deleteQueueButton, $backupButton, $deleteModsButton, $restoreBeforeInstallToggle, $asiSelectAllButton, $asiClearAllButton, $asiModeHint, $dependencyLabel, $manageRulesButton, $dependencyBox, $notesLabel, $notesBox, $saveNoteButton, $nexusLabel, $nexusLink, $hint, $settingsButton))
 $split.Panel2.Controls.Add($details)
 $form.Controls.Add($split)
 $form.Controls.Add($top)
@@ -2253,6 +2396,64 @@ function Set-NexusLink {
         $nexusLink.Text = $Url
         $nexusLink.Tag = $Url
     }
+}
+
+function Save-CurrentModNote {
+    if ($script:UpdatingModNotesUi -or -not $saveNoteButton.Enabled -or $null -eq $notesBox.Tag) { return }
+    try {
+        $record = $notesBox.Tag
+        Set-ModNoteText -Record $record -Text $notesBox.Text
+        Save-ModNotes
+        $saveNoteButton.Enabled = $false
+    } catch {
+        [System.Windows.Forms.MessageBox]::Show("The note could not be saved.`r`n`r`n$($_.Exception.Message)", 'Save note failed', 'OK', 'Error')
+    }
+}
+
+function Set-NotesEditor {
+    param($Record)
+
+    Save-CurrentModNote
+    $script:UpdatingModNotesUi = $true
+    try {
+        $notesBox.Tag = $Record
+        $notesBox.Text = if ($null -eq $Record) { '' } else { Get-ModNoteText $Record }
+        $canEdit = $null -ne $Record -and -not $asiEditToggle.Checked -and [string]$viewBox.SelectedItem -ne 'Dependency Graph' -and [string]::IsNullOrWhiteSpace($script:ModNotesLoadError)
+        $notesBox.ReadOnly = -not $canEdit
+        $saveNoteButton.Enabled = $false
+        if ($null -ne $Record -and -not [string]::IsNullOrWhiteSpace($script:ModNotesLoadError)) {
+            $notesBox.Text = "The existing mod notes file could not be read. Editing is disabled to protect it.`r`n`r`n$($script:ModNotesLoadError)"
+        }
+    } finally {
+        $script:UpdatingModNotesUi = $false
+    }
+}
+
+function Get-LocalRuleIndicator {
+    param($Record)
+    $ownCount = @($Record.CustomRules).Count
+    $referencedByCount = @($Record.ReferencedByCustomRules).Count
+    $indicator = if ($ownCount -gt 0) { 'Yes' } else { 'No' }
+    if ($referencedByCount -gt 0) { $indicator += " ($referencedByCount)" }
+    return $indicator
+}
+
+function Get-LocalRulesToolTipText {
+    param($Record)
+    $ownCount = @($Record.CustomRules).Count
+    $referencedByCount = @($Record.ReferencedByCustomRules).Count
+    if ($ownCount -eq 0 -and $referencedByCount -eq 0) { return '' }
+    $summary = [System.Collections.Generic.List[string]]::new()
+    if ($ownCount -gt 0) {
+        $summary.Add($(if ($ownCount -eq 1) { 'This mod defines 1 local rule.' } else { "This mod defines $ownCount local rules." }))
+    } else {
+        $summary.Add('This mod does not define a local rule.')
+    }
+    if ($referencedByCount -gt 0) {
+        $summary.Add($(if ($referencedByCount -eq 1) { '1 local rule from another mod references this mod.' } else { "$referencedByCount local rules from other mods reference this mod." }))
+    }
+    $details = Get-LocalRuleDetailsText $Record
+    return "$($summary -join "`r`n")`r`n`r`n$details"
 }
 
 $nexusLink.add_LinkClicked({
@@ -2506,12 +2707,14 @@ function Show-ModRecordDetails {
         $pathLabel.Text = ''
         $dependencyBox.Text = 'Synthetic starting point for the installation graph.'
         $manageRulesButton.Enabled = $false
+        Set-NotesEditor
         Set-NexusLink
         return
     }
     $manageRulesButton.Enabled = [bool]$Record.Facts.Exists
     $selectedLabel.Text = [string]$Record.Name
     $pathLabel.Text = [string]$Record.Path
+    Set-NotesEditor -Record $Record
     Set-NexusLink -Url $Record.Facts.ModSite
     $targetBox.SelectedIndex = 0
     if ($null -ne $Record.Target) {
@@ -2678,9 +2881,9 @@ function Set-OrganizerViewMode {
 function Set-ListMode {
     $asiMode = $asiEditToggle.Checked
     $headers = if ($asiMode) {
-        @('ASI plugin', 'Game', 'Version', 'Assigned queues', 'Update group', 'Author', 'Type', 'Installed name', 'Status')
+        @('ASI plugin', 'Game', 'Version', 'Assigned queues', 'Update group', 'Author', 'Type', 'Installed name', 'Local rules', 'Status')
     } else {
-        @('Mod', 'Game', 'Creation', 'Assigned working queue', 'Order', 'Mount ID', 'Required dependencies', 'Compatibility patches', 'Status')
+        @('Mod', 'Game', 'Creation', 'Assigned working queue', 'Order', 'Mount ID', 'Required dependencies', 'Compatibility patches', 'Local rules', 'Status')
     }
     for ($index = 0; $index -lt $list.Columns.Count; $index++) { $list.Columns[$index].Text = $headers[$index] }
     $wasUpdating = $script:UpdatingAsiChecks
@@ -2708,6 +2911,7 @@ function Update-ModeControls {
     $graphMode = [string]$viewBox.SelectedItem -eq 'Dependency Graph'
     foreach ($control in @($creationToggle, $targetLabel, $targetBox, $assignButton, $moveUpButton, $moveDownButton, $mountOrderButton, $dependencySortButton, $newQueueButton, $renameQueueButton, $deleteQueueButton, $deleteModsButton, $manageRulesButton)) { $control.Visible = -not $asiMode }
     foreach ($control in @($asiSelectAllButton, $asiClearAllButton, $asiModeHint)) { $control.Visible = $asiMode }
+    foreach ($control in @($notesLabel, $notesBox, $saveNoteButton)) { $control.Visible = -not $asiMode }
     $asiSelectAllButton.Enabled = $asiMode -and $script:State -and $script:State.Game -ne 'All' -and $queueFilterBox.SelectedIndex -gt 0
     $asiClearAllButton.Enabled = $asiSelectAllButton.Enabled
     $renameQueueButton.Enabled = -not $graphMode -and -not $asiMode -and $script:State -and $script:State.Game -ne 'All' -and -not $creationMode -and $queueFilterBox.SelectedIndex -gt 0 -and [int]$queueFilterBox.SelectedItem.Stage -gt 0
@@ -2734,9 +2938,12 @@ function Update-ModeControls {
         $pathLabel.Text = ''
         $dependencyBox.Text = ''
         Set-NexusLink
+        Set-NotesEditor
         $manageRulesButton.Enabled = $false
     }
     Set-ListMode
+    if ($asiMode) { Set-NotesEditor }
+    elseif ($list.SelectedItems.Count -eq 1) { Set-NotesEditor -Record $list.SelectedItems[0].Tag }
     Update-DeleteModsButtonState
 }
 
@@ -2878,6 +3085,7 @@ function Refresh-AsiList {
             [void]$item.SubItems.Add($(if ($record.Author) { $record.Author } else { '-' }))
             [void]$item.SubItems.Add($(if ($record.DeveloperOnly) { 'Developer tool' } else { 'Standard' }))
             [void]$item.SubItems.Add($(if ($record.InstalledName) { $record.InstalledName } else { '-' }))
+            [void]$item.SubItems.Add('-')
             [void]$item.SubItems.Add($record.Status)
             $item.Tag = $record
             if ($null -ne $stage) { $item.Checked = $selectedInStage }
@@ -2939,6 +3147,7 @@ function Refresh-List {
         [void]$item.SubItems.Add($(if ($record.Facts.MountIds.Count) { $record.Facts.MountIds -join ', ' } else { '-' }))
         [void]$item.SubItems.Add($required)
         [void]$item.SubItems.Add($compatibility)
+        [void]$item.SubItems.Add((Get-LocalRuleIndicator $record))
         [void]$item.SubItems.Add($record.Status)
         $item.Tag = $record
         if ($PreserveSelection -and $PreserveSelection.ContainsKey($record.Key)) { $item.Selected = $true }
@@ -3883,15 +4092,52 @@ $graphCanvas.add_KeyDown({ param($sender, $eventArgs)
     $eventArgs.Handled = $true
 })
 
+function Clear-ListToolTip {
+    $listToolTip.SetToolTip($list, '')
+    $script:ListToolTipKey = ''
+}
+
+$list.add_MouseMove({ param($sender, $eventArgs)
+    if ($asiEditToggle.Checked -or [string]$viewBox.SelectedItem -eq 'Dependency Graph') {
+        Clear-ListToolTip
+        return
+    }
+    $hit = $list.HitTest($eventArgs.Location)
+    if ($null -eq $hit.Item -or $null -eq $hit.SubItem -or $null -eq $hit.Item.Tag) {
+        Clear-ListToolTip
+        return
+    }
+    $subItemIndex = $hit.Item.SubItems.IndexOf($hit.SubItem)
+    if ($subItemIndex -ne 8) {
+        Clear-ListToolTip
+        return
+    }
+    $record = $hit.Item.Tag
+    $tooltipText = Get-LocalRulesToolTipText $record
+    if ([string]::IsNullOrWhiteSpace($tooltipText)) {
+        Clear-ListToolTip
+        return
+    }
+    $tooltipKey = "$($record.Game)|$($record.Key)|$tooltipText"
+    if ($tooltipKey -ne $script:ListToolTipKey) {
+        $listToolTip.SetToolTip($list, $tooltipText)
+        $script:ListToolTipKey = $tooltipKey
+    }
+})
+
+$list.add_MouseLeave({ Clear-ListToolTip })
+
 $list.add_SelectedIndexChanged({
+    Save-CurrentModNote
     if ($list.SelectedItems.Count -eq 0) {
         $script:UpdatingCreationToggle = $true; $creationToggle.CheckState = 'Unchecked'; $script:UpdatingCreationToggle = $false
         $selectedLabel.Text = if ($asiEditToggle.Checked) { 'No ASI plugin selected' } else { 'No mod selected' }
-        $pathLabel.Text = ''; $dependencyBox.Text = ''; $manageRulesButton.Enabled = $false; Set-NexusLink; Update-AssignButtonState; return
+        $pathLabel.Text = ''; $dependencyBox.Text = ''; $manageRulesButton.Enabled = $false; Set-NotesEditor; Set-NexusLink; Update-AssignButtonState; return
     }
     $records = @($list.SelectedItems | ForEach-Object { $_.Tag })
     $manageRulesButton.Enabled = -not $asiEditToggle.Checked -and $records.Count -eq 1 -and $records[0].Facts.Exists
     if ($asiEditToggle.Checked) {
+        Set-NotesEditor
         Set-NexusLink
         $selectedLabel.Text = if ($records.Count -eq 1) { $records[0].Name } else { "$($records.Count) ASI plugins selected" }
         if ($records.Count -eq 1) {
@@ -3920,6 +4166,7 @@ $list.add_SelectedIndexChanged({
     } else {
         $pathLabel.Text = ''; $targetBox.SelectedIndex = 0
         $manageRulesButton.Enabled = $false
+        Set-NotesEditor
         Set-NexusLink
         $dependencyBox.Text = 'The selected target queue will be applied to every selected mod.'
     }
@@ -3937,7 +4184,7 @@ $list.add_ItemCheck({ param($sender, $eventArgs)
     $script:State.Dirty = $true
     $item.SubItems[2].Text = if ($include) { "v$($record.VersionsByStage[$stage])" } elseif ($record.CatalogVersion -gt 0) { "v$($record.CatalogVersion)" } else { '-' }
     $item.SubItems[3].Text = Get-AsiMembershipText $record
-    $item.SubItems[8].Text = $record.Status
+    $item.SubItems[9].Text = $record.Status
     $item.BackColor = if ($record.Status -like 'Catalog v*' -or $record.Status -eq 'Metadata unavailable') { [System.Drawing.Color]::LightYellow } elseif ($include) { [System.Drawing.Color]::Honeydew } elseif ($record.DeveloperOnly) { [System.Drawing.Color]::AliceBlue } else { [System.Drawing.Color]::White }
     $assigned = @($script:State.AsiRecords.Values | Where-Object { $_.Memberships.Count -gt 0 }).Count
     Set-SummaryText "$($list.Items.Count) visible | $assigned/$($script:State.AsiRecords.Count) used"
@@ -4269,7 +4516,29 @@ $renameQueueButton.add_Click({ Rename-FilteredQueue })
 $manageRulesButton.add_Click({ Show-LocalRuleManager })
 $deleteQueueButton.add_Click({ Remove-FilteredQueue })
 $backupButton.add_Click({ Show-BackupManager })
+$settingsButton.add_Click({
+    $currentLocation = if ($script:PendingModsLocation) { $script:PendingModsLocation } else { [pscustomobject]@{ Mode = $script:ModsLocationMode; Path = $script:ModsRoot } }
+    $settingsDialog = [System.Windows.Forms.Form]@{ Text = 'Settings'; ClientSize = [System.Drawing.Size]::new(560, 190); StartPosition = 'CenterParent'; FormBorderStyle = 'FixedDialog'; MinimizeBox = $false; MaximizeBox = $false }
+    $locationLabel = [System.Windows.Forms.Label]@{ Left = 18; Top = 18; Width = 520; Height = 65; Text = "Mods location: $($currentLocation.Mode)`r`n$($currentLocation.Path)"; AutoEllipsis = $true }
+    $changeButton = [System.Windows.Forms.Button]@{ Left = 18; Top = 95; Width = 175; Height = 30; Text = 'Change mods location...' }
+    $closeButton = [System.Windows.Forms.Button]@{ Left = 420; Top = 145; Width = 120; Height = 30; Text = 'Close'; DialogResult = 'Cancel' }
+    $settingsDialog.Controls.AddRange(@($locationLabel, $changeButton, $closeButton))
+    $settingsDialog.CancelButton = $closeButton
+    $changeButton.add_Click({
+        $location = Select-ModsLocation -ManagerRoot $script:ModManagerRoot
+        if ($null -eq $location) { return }
+        $script:PendingModsLocation = $location
+        $locationLabel.Text = "Mods location: $($location.Mode)`r`n$($location.Path)`r`nRestart the organizer to apply."
+        [System.Windows.Forms.MessageBox]::Show($settingsDialog, 'Restart the organizer to apply the new mods location. Until then, the current location remains in use.', 'Restart required', 'OK', 'Information') | Out-Null
+    })
+    try { [void]$settingsDialog.ShowDialog($form) } finally { $settingsDialog.Dispose() }
+})
 $deleteModsButton.add_Click({ Remove-SelectedInstalledMods })
+$saveNoteButton.add_Click({ Save-CurrentModNote })
+$notesBox.add_TextChanged({
+    if (-not $script:UpdatingModNotesUi -and $null -ne $notesBox.Tag -and -not $notesBox.ReadOnly) { $saveNoteButton.Enabled = $true }
+})
+$notesBox.add_Leave({ Save-CurrentModNote })
 $moveUpButton.add_Click({ Move-SelectedMods -Direction Up })
 $moveDownButton.add_Click({ Move-SelectedMods -Direction Down })
 $mountOrderButton.add_Click({ Set-QueueOrderByMountId })
@@ -4471,6 +4740,8 @@ try {
     $bounds = if ($form.WindowState -eq 'Normal') { $form.Bounds } else { $form.RestoreBounds }
     $settings = [ordered]@{
         ModManagerRoot = $script:ModManagerRoot
+        ModsRoot = if ($script:PendingModsLocation) { $script:PendingModsLocation.Path } else { $script:ModsRoot }
+        ModsLocationMode = if ($script:PendingModsLocation) { $script:PendingModsLocation.Mode } else { $script:ModsLocationMode }
         X = $bounds.X; Y = $bounds.Y; Width = $bounds.Width; Height = $bounds.Height
         Maximized = $form.WindowState -eq 'Maximized'
         DetailsWidth = $split.Panel2.Width
@@ -4485,6 +4756,7 @@ try {
     }
     if (-not $UiSmokeTest) { [System.IO.File]::WriteAllText($script:SettingsPath, (($settings | ConvertTo-Json) + [Environment]::NewLine), [System.Text.UTF8Encoding]::new($false)) }
     $summaryToolTip.Dispose()
+    $listToolTip.Dispose()
     $graphToolTip.Dispose()
     $form.Dispose()
     [System.Windows.Forms.Application]::ExitThread()

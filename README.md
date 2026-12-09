@@ -1,6 +1,6 @@
 # Batch Queue Organizer for ME3Tweaks
 
-Current version: **1.1.0**
+Current version: **1.2.0**
 
 Batch Queue Organizer for ME3Tweaks is an independent Windows companion utility for organizing ME3Tweaks Batch Installer queues for Mass Effect Legendary Edition.
 
@@ -23,6 +23,9 @@ Nexus Mods page: [Batch Queue Organizer for ME3Tweaks](https://www.nexusmods.com
 - requirement, compatibility-target, and declared-incompatibility checks
 - local per-mod rules for additional requirements, load-after relationships, incompatibilities, and mods integrated into another mod
 - optional subject- or target-version conditions for local rules
+- persistent per-mod notes that return when a mod is reinstalled at the same relative path
+- a List View indicator and tooltip distinguishing a mod's own local rules from incoming references
+- Local and Shared ME3Tweaks mods locations, configurable in Settings
 - direct Nexus links read from each mod's `modsite` metadata
 - missing-mod cleanup across Organizer-managed sets
 - recoverable deletion of installed mods, including removal from every Organizer-managed queue while foreign ME3Tweaks queues remain untouched
@@ -64,7 +67,7 @@ The PowerShell application can be started directly on Windows without compiling 
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\BatchQueueOrganizer.ps1 -StorageRoot .
 ```
 
-On first launch, select `ME3TweaksModManager.exe`. The Organizer uses that location to find the adjacent `mods` and `data` directories.
+On first launch, select `ME3TweaksModManager.exe` and choose the same Local or Shared mods location configured in ME3Tweaks. The `data` folder is not required. Use Settings to change the mods location later, then restart the Organizer.
 
 Running from source creates the local `Organizer*.json` files in the selected storage root. These files may contain local paths and personal queue configuration and must not be committed.
 

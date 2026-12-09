@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0 - 2026-12-09
+
+- Added persistent per-mod notes with a dedicated editor; notes are retained when a mod is removed and reappear when it is reinstalled at the same path.
+- Added a Local rules column distinguishing rules defined by a mod from incoming references, with a detailed tooltip.
+- Added support for ME3Tweaks Local and Shared mods locations, including publishing active queues to the selected location.
+- Added a Settings dialog for changing the mods location; changes take effect after restarting the Organizer.
+- Removed the requirement for a data folder beside the ME3Tweaks executable.
+
 ## 1.1.0 - 2026-09-01
 
 - Added a read-only Dependency Graph View with queue lanes, relationship lines, zoom controls, focus filters, optional unassigned mods, and left-mouse drag panning.
